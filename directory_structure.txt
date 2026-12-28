@@ -31,6 +31,12 @@
 ├── diagnostics/
 │   └── flicker_test.py                          # Flicker and clipping of the lamps at short exposures
 │
+├── docs/
+│   └── images/                                  # Pictures of the README, made from a real capture
+│       ├── preview.jpg                          # Detected lamps and masked LED wall
+│       ├── sky_map.jpg                          # Panorama with and without the lamps
+│       └── hdr_exposures.jpg                    # Merged image at three brightness levels
+│
 ├── data/                                        # Not tracked by Git, created by the node
 │   ├── captures/
 │   │   └── <date_time>/                         # One bracket (the oldest are deleted, see node.json)

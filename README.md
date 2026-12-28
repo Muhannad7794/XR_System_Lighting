@@ -39,9 +39,10 @@ The node is part of the **live system**, not an offline tool. After the one comm
 | Part | State (28 December 2026) |
 |---|---|
 | Container on the Jetson, live capture, live scan | Run on the hardware. Neighbouring exposures agree within 2 %, a capture takes about 13 s |
-| Lamp position, tilt and size | Checked with three real scans of the same two lamps, with outlines redrawn from the preview: height within 3 cm of the tape, distances of the scans within 9 cm of each other, size up to about 10 cm too small. With simulated lamps: position within 3 cm |
+| Lamp position, tilt and size | Checked with a tape on two lamps (see [Locating lamps](#locating-lamps)): heights within 1 cm, distance (one lamp) within 1 cm, size within 14 %. Between repeated scans, a distance changed by up to 9 cm. A lamp moved to a completely different place is not tested yet |
+| Spot lamps | Simulated only |
 | Alignment to the room, scan while moving (`--sweep`) | Run on the hardware |
-| Flicker | 0.6 % for the ceiling panels; the shooting lights are not tested yet |
+| Flicker | At 1/500 s: 0.6 % for the ceiling panels, 2 % for the filming lamps. At 1/8000 s: not known. This exposure reads 22 % brighter than 1/500 s, from flicker or an inexact shutter. With the present lamps, the effect on the result is about 1 % |
 | Detection and classification limits | Starting values, to be tuned with real captures |
 | Absolute brightness | Not calibrated; values are relative |
 
@@ -185,7 +186,13 @@ One photograph cannot hold both a lamp and a dark wall. Several exposures of the
 light = (signal - black level) / exposure time
 ```
 
-Example: a RAW value of 6048 at 1/500 s with a black level of 2048 gives 4000 / 0.002 s = 2,000,000 counts per second. For each pixel, all exposures without saturation are combined. The report lists how well neighbouring exposures agree; a mismatch reveals flickering lamps or a wrong exposure time.
+Example: a RAW value of 6048 at 1/500 s with a black level of 2048 gives 4000 / 0.002 s = 2,000,000 counts per second. For each pixel, all exposures without saturation are combined.
+
+![The same merged image shown three times: dark with only the lamps visible, medium with the room visible, bright with the dark areas visible](docs/images/hdr_exposures.jpg)
+
+*One merged image, displayed at three brightness levels. It holds the lamps, the room and the dark corners at the same time, which no single photograph does.*
+
+The report lists how well neighbouring exposures agree; a mismatch reveals flickering lamps or a wrong exposure time.
 
 ### From pixel to direction
 
@@ -200,6 +207,12 @@ The calibrated orientation of the camera then turns this direction into the stag
 ### Detecting lamps
 
 The brightness threshold is lowered step by step from the brightest pixel. Every bright spot that appears separately is a candidate. When two candidates grow together, the weaker one is kept only if it stands out clearly. The LEDs of one panel therefore become one light, while two neighbouring lamps stay separate.
+
+A real capture from 28 December 2026, with two filming lamps:
+
+![Fisheye photograph of the studio with two outlined and numbered lamps and the masked LED wall](docs/images/preview.jpg)
+
+*`preview.jpg`. **Green:** detected lamps with number, type and distance from the capture camera. **Purple:** the masked LED wall. **Red cross:** a bright spot that was rejected because it is too weak to be a lamp. The person in front of the wall was blurred for this README.*
 
 ### Locating lamps
 
@@ -226,6 +239,28 @@ intensity = illuminance at the camera x distance² / cos(angle)
 
 `distance²` is the inverse-square law. The cosine is Lambert's law for a flat, evenly glowing face: seen at an angle of 60°, it covers half the area and sends half the light.
 
+The two lamps of the picture above, as published in `lights.json`:
+
+| | Lamp 30 (softbox) | Lamp 31 (overhead panel) |
+|---|---|---|
+| Type | `area` | `area` |
+| Position forward, right, up | 1.45, 1.36, 1.81 m | 0.91, 0.21, 2.16 m |
+| Distance from the capture camera | 3.35 m | 2.19 m |
+| Size of the face | 0.66 x 0.53 m | 0.48 x 0.46 m |
+| Pitch of the face | -11° (slightly downwards) | -90° (straight down) |
+| Colour temperature | 5535 K | 5396 K |
+| Share of all measured light | 73.2 % | 8.6 % |
+
+Compared with a tape measure:
+
+| | Tape | Node |
+|---|---|---|
+| Lamp 30, height | 1.81 m | 1.81 m |
+| Lamp 30, distance along the floor | 3.34 m | 3.33 m |
+| Lamp 30, size | 0.58 x 0.58 m | 0.66 x 0.53 m |
+| Lamp 31, height | 2.15 m | 2.16 m |
+| Lamp 31, size | 0.44 x 0.44 m | 0.48 x 0.46 m |
+
 ### Aligning the scan with the room
 
 The tracking frame starts in the direction the camera rig faces when its software is started. This is never exactly parallel to the room, and it differs after every restart. The positions in `studio.json` are measured parallel to the walls instead. Every new scan therefore measures two values:
@@ -245,6 +280,14 @@ The position on the floor is **not** corrected. The rig software must always be 
 | (sky) | Position unknown, large or weak | Fallback: stays in the sky map | Sky Light |
 
 Between 0.20 m and 0.35 m, the brightness of the face decides once it is calibrated, and its shape (round or rectangular) until then.
+
+### Building the sky map
+
+The fisheye image is unwrapped into a panorama of all directions. The listed lamps are then replaced by the colour of their surroundings, because they already exist as virtual lights:
+
+![Two panoramas of the studio, above with both lamps, below with the lamps replaced by the colour of their surroundings](docs/images/sky_map.jpg)
+
+*Horizontal axis: yaw, 0° is straight ahead. Vertical axis: angle above the horizon. **Above:** everything the camera sees. **Below:** the published sky map, in which both lamps are replaced by the colour of their surroundings. The plain area lies behind the camera and is filled with the typical colour of the room; the LED wall is black. The brightness is compressed for display.*
 
 ---
 
@@ -543,7 +586,9 @@ The output goes to `data/reprocessed/` and is never sent to Unreal Engine.
 - **The beam angle is assumed.** It is not visible in the lamp itself. The tilt of small lamps is uncertain by several degrees, because few scan points lie on them.
 - **The floor position of the rig is not corrected.** Starting the rig software 10 cm beside the floor mark moves the capture camera and the mask by 10 cm in relation to the scan.
 - **One viewpoint.** Lamps facing away from the camera are not measured correctly, because the camera sees their spill instead of their face. Lamps are treated as evenly glowing flat faces. For focused lamps, this is only an approximation.
-- **Faces seen at a very flat angle** (above about 60°) are measured less precisely.
+- **Faces seen at a very flat angle** (above about 60°) are measured less precisely. A softbox seen at 72° was measured 14 cm too wide.
+- **Lamps seen from the side are measured too dim.** Real softboxes shine more strongly straight ahead than to the side. Turning one from 72° to 49° raised its calculated intensity by about 40 %, although its setting did not change. A brightness factor per lamp, set once in Unreal Engine, corrects this.
+- **A moved capture camera is not noticed.** A turn of 1° shifts a lamp 3.5 m away by about 6 cm.
 - **Lamps in front of the LED wall**, as seen from the camera, are partly covered by the mask. The node prints a warning.
 - **Moved lamps** need a new scan. A lamp that is moved by less than `match_angle_deg` is not noticed.
 - **The bracket assumes a still scene.** People moving in the view can leave traces in the sky map.
@@ -593,6 +638,7 @@ XR_System_Lighting/
 ├── config/                 # Camera, lens, limits and studios
 ├── src/                    # The node and its processing steps
 ├── diagnostics/            # Flicker test
+├── docs/images/            # Pictures of this README
 ├── data/                   # Not tracked: captures, results, state
 ├── trigger.sh  setup_scan.sh
 ├── calibrate_probe.sh  reprocess.sh  run_flicker_test.sh
