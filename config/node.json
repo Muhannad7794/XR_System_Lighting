@@ -1,0 +1,18 @@
+{
+  "name": "light_node",
+  "port": 8080,
+  "studio": "smile_lab",
+
+  "camera_rig": {
+    "host": "192.168.50.53",
+    "port": 2002,
+    "frames": 10,
+    "timeout_s": 30
+  },
+
+  "sky_map_width": 1024,
+
+  "keep_raw": true,
+  "keep_captures": 20,
+  "keep_results": 20
+}

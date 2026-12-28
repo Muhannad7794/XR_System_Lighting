@@ -1,0 +1,35 @@
+{
+  "detection": {
+    "min_contrast": 50,
+    "min_fraction_of_peak": 0.0001,
+    "min_share": 0.005,
+    "min_size_deg": 0.4,
+    "prominence": 3.0,
+    "edge_fraction": 0.35,
+    "max_lights": 8,
+    "glow_margin_deg": 2.0
+  },
+
+  "geometry": {
+    "search_margin_deg": 2.0,
+    "voxel_m": 0.02,
+    "min_points": 15,
+    "cluster_depth_m": 0.3,
+    "min_distance_m": 0.3,
+    "max_distance_m": 12.0,
+    "housing_depth_m": 0.15
+  },
+
+  "classification": {
+    "spot_max_size_m": 0.15,
+    "area_min_size_m": 0.35,
+    "spot_min_luminance": null,
+    "directional_max_size_deg": 8.0,
+    "directional_min_share": 0.1,
+    "default_beam_angle_deg": 40
+  },
+
+  "tracking": {
+    "match_angle_deg": 3.0
+  }
+}

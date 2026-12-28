@@ -1,0 +1,72 @@
+/XR_System_Lighting
+│
+├── config/                                      # Read again for every job
+│   ├── node.json                                # Port, active studio, camera rig address, storage limits
+│   ├── camera.json                              # Camera settings, bracket, sensor levels, colour
+│   ├── lens.json                                # Fisheye projection, image centre and circle
+│   ├── detection.json                           # Limits: detection, geometry, classification, recognition
+│   └── studios/
+│       └── <studio_name>/
+│           ├── studio.json                      # Probe pose, stage target, masked areas, ceiling
+│           └── mask.png                         # Optional hand-painted mask (black = ignore)
+│
+├── src/                                         # Mounted into the container
+│   ├── node.py                                  # Live service: runs jobs and publishes results
+│   ├── server.py                                # HTTP interface: status, results, capture, scan
+│   ├── pipeline.py                              # Merged image -> lights, maps, report;
+│   │                                            #   started directly: processes a stored capture again
+│   ├── capture.py                               # Step 1: bracket through gphoto2, settings check
+│   ├── decode_raw.py                            # Step 2: RAW file to linear RGB, saturated pixels
+│   ├── merge_hdr.py                             # Step 3: bracket to one HDR image, exposure check
+│   ├── lens_model.py                            # Pixel <-> direction, solid angle per pixel
+│   ├── detect_lights.py                         # Step 4: finds and measures the lamps
+│   ├── geometry.py                              # Step 5: depth snapshot to points, lamp positions
+│   ├── state.py                                 # Lamp numbers and positions between captures
+│   ├── classify.py                              # Step 6: area, spot, directional or sky
+│   ├── build_maps.py                            # Step 7: masks, removal of lamps, panoramas
+│   ├── calibrate_probe.py                       # Orientation of the capture camera from reference lamps
+│   ├── node_client.py                           # Command-line client (standard library only)
+│   └── common.py                                # Stage frame, configuration, rotations, colour
+│
+├── diagnostics/
+│   └── flicker_test.py                          # Flicker and clipping of the lamps at short exposures
+│
+├── data/                                        # Not tracked by Git, created by the node
+│   ├── captures/
+│   │   └── <date_time>/                         # One bracket (the oldest are deleted, see node.json)
+│   │       ├── frame_00.*, frame_01.*, ...      # RAW files, shortest exposure first
+│   │       └── capture.json                     # Exposures, stored camera settings, time per frame
+│   ├── results/
+│   │   └── <number>/                            # One published result
+│   │       ├── lights.json                      # Light list for the renderer
+│   │       ├── sky.exr                          # Ambient light without the listed lamps
+│   │       ├── environment.exr                  # Complete panorama
+│   │       ├── merged_fisheye.exr               # Merged HDR image
+│   │       ├── preview.jpg                      # Detections drawn on the fisheye image
+│   │       └── report.json                      # Exposure check, rejected spots, warnings, times
+│   ├── state/
+│   │   ├── lights.json                          # Known lamps and the state of the scan
+│   │   └── scan_points.npz                      # 3D points of the last scan, stage frame
+│   ├── reprocessed/<date_time>/                 # Output of reprocess.sh, never published
+│   └── flicker_tests/<date_time>/               # summary.json, frames.csv
+│
+├── trigger.sh                                   # Capture: ./trigger.sh, or through SSH
+├── setup_scan.sh                                # Scan: ./setup_scan.sh [--add]
+├── calibrate_probe.sh                           # ./calibrate_probe.sh --position X Y Z --reference ID X Y Z ...
+├── reprocess.sh                                 # ./reprocess.sh [capture] [--studio NAME]
+├── run_flicker_test.sh                          # ./run_flicker_test.sh [--frames N] [--shutter S ...]
+│
+├── docker-compose.yml                           # Service "node": host network, USB access, automatic start
+├── Dockerfile                                   # Ubuntu 22.04, gphoto2, exiftool, Python 3.10; no GPU
+├── requirements.txt                             # Python dependencies
+├── directory_structure.txt                      # This file
+└── README.md                                    # Documentation
+
+---
+Ports:
+  8080/tcp   lighting node (this repository): requests and results
+  2002/tcp   camera rig: depth snapshot (scene_snapshot.py in XR_System_rig)
+
+Stage frame (all positions and directions):
+  origin     start position of the camera rig, on the floor
+  axes       X forward, Y right, Z up, in metres (Unreal Engine axes, 1 m = 100 units)

@@ -1,0 +1,14 @@
+# Captures, results and state of the running node
+data/*
+!data/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+*:Zone.Identifier

@@ -1,0 +1,27 @@
+{
+  "description": "Canon EOS 70D, USB",
+  "backend": "gphoto2",
+
+  "fixed_settings": {
+    "/main/imgsettings/imageformat": "RAW",
+    "/main/imgsettings/iso": "100",
+    "/main/capturesettings/aperture": "11"
+  },
+  "shutter_setting": "/main/capturesettings/shutterspeed",
+  "bracket": [
+    { "shutter": "1/8000", "exposure_s": 0.0001220703125 },
+    { "shutter": "1/500",  "exposure_s": 0.001953125 },
+    { "shutter": "1/30",   "exposure_s": 0.03125 },
+    { "shutter": "1/4",    "exposure_s": 0.25 }
+  ],
+
+  "expected_iso": 100,
+  "expected_f_number": 11,
+
+  "black_level": 2048,
+  "saturation_level": 13583,
+  "clip_fraction": 0.95,
+
+  "colour_matrix": null,
+  "photometric_scale": null
+}

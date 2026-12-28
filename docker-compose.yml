@@ -1,0 +1,24 @@
+services:
+
+  # The lighting node: waits for requests, captures, processes and publishes.
+  node:
+    build: .
+    image: xr_system_lighting:1.0
+    container_name: light_node
+    # The container uses the network of the host directly, so the port in
+    # config/node.json is the port seen by the workstation.
+    network_mode: host
+    # Starts with the computer and restarts after a failure.
+    restart: unless-stopped
+    init: true
+    volumes:
+      - ./src:/app/src
+      - ./diagnostics:/app/diagnostics
+      - ./config:/app/config
+      - ./data:/app/data
+      # The whole USB folder is shared because the camera receives a new device
+      # number every time it is switched off and on.
+      - /dev/bus/usb:/dev/bus/usb
+    device_cgroup_rules:
+      # 189 is the Linux device class of USB devices.
+      - "c 189:* rmw"

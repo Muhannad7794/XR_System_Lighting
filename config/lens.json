@@ -1,0 +1,8 @@
+{
+  "description": "Sigma 4.5 mm f/2.8 circular fisheye",
+  "projection": "equisolid",
+  "centre_px": [2720, 1865],
+  "image_circle_diameter_px": 3070,
+  "field_of_view_deg": 180,
+  "usable_field_of_view_deg": 174
+}
