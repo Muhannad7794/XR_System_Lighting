@@ -36,9 +36,28 @@ import numpy as np
 
 from capture import capture_bracket
 from common import Config, NodeError, log, utc_now, write_json
-from geometry import load_points, request_snapshot, save_points, snapshot_to_points, thin_out
+from geometry import (
+    Scan,
+    SweepCollector,
+    ceiling_height,
+    load_scan,
+    request_snapshot,
+    room_turn,
+    save_scan,
+    snapshot_to_scan,
+    thin_out,
+)
 from server import make_server
 from state import LightRegistry
+
+# Longest sweep, in seconds. It also ends a sweep whose client was closed.
+SWEEP_LIMIT_S = 120.0
+
+# Largest accepted height error of the tracking, in metres.
+MAX_HEIGHT_SHIFT_M = 0.4
+
+# Largest difference of the room angle between two views of one scan, in degrees.
+MAX_TURN_CHANGE_DEG = 5.0
 
 
 class LightNode:
@@ -51,6 +70,7 @@ class LightNode:
             shutil.rmtree(unfinished, ignore_errors=True)
         self._sequence = max(self._result_numbers(), default=0)
         self._started = utc_now()
+        self._stop_sweep = threading.Event()
 
     # ---- interface used by server.py --------------------------------------
 
@@ -74,8 +94,12 @@ class LightNode:
     def start_capture(self):
         return self._start("capture", self._capture)
 
-    def start_scan(self, add):
-        return self._start("scan", lambda: self._scan(add))
+    def start_scan(self, add, sweep):
+        self._stop_sweep.clear()
+        return self._start("scan", lambda: self._scan(add, sweep))
+
+    def stop_sweep(self):
+        self._stop_sweep.set()
 
     # ---- jobs ---------------------------------------------------------------
 
@@ -148,7 +172,7 @@ class LightNode:
 
         self._update(step="processing")
         registry = LightRegistry(REGISTRY_FILE)
-        result = process(rgb, clipped, merge_report, config, registry, load_points(SCAN_FILE))
+        result = process(rgb, clipped, merge_report, config, registry, load_scan(SCAN_FILE))
         result.report["frames"] = frames
         result.report["seconds"] = {
             "capture": round(captured - start, 2),
@@ -183,32 +207,99 @@ class LightNode:
         log(f"  result {sequence} published, {len(result.document['lights'])} light(s)")
         return sequence
 
-    def _scan(self, add):
+    def _scan(self, add, sweep):
         config = Config()
-        self._update(step="waiting for the camera rig")
-        snapshot = request_snapshot(config.node["camera_rig"])
-        self._update(step="converting")
-        points = snapshot_to_points(snapshot, config.studio, config.geometry)
-        views = 1
         registry = LightRegistry(REGISTRY_FILE)
+        stored = load_scan(SCAN_FILE) if add else None
+        if add and (stored is None or registry.scan is None):
+            raise NodeError("There is no scan to add to. Run setup_scan.sh without --add first.")
+        self._update(step="waiting for the camera rig")
+        if sweep:
+            scan = self._sweep(config)
+        else:
+            snapshot = request_snapshot(config.node["camera_rig"])
+            self._update(step="converting")
+            scan = snapshot_to_scan(snapshot, config.studio, config.geometry)
+
         if add:
-            stored = load_points(SCAN_FILE)
-            if stored is None or registry.scan is None:
-                raise NodeError("There is no scan to add to. Run setup_scan.sh without --add first.")
-            points = thin_out(np.concatenate([stored, points]), config.geometry["voxel_m"])
-            views = registry.scan["views"] + 1
-        low, high = np.percentile(points, [1, 99], axis=0)
+            # An added view belongs to the same tracking session.
+            turn = registry.scan["room_turn_deg"]
+            shift = registry.scan["height_shift_m"]
+            corrected = registry.scan["height_corrected"]
+            measured = room_turn(scan.points)
+            if measured is not None and abs(measured - turn) > MAX_TURN_CHANGE_DEG:
+                raise NodeError(
+                    f"The room is turned by {measured:.1f} degrees in this view, but by {turn:.1f} "
+                    "in the last scan. The rig was probably restarted: scan without --add."
+                )
+        else:
+            turn, shift, corrected = self._align(scan, config)
+        scan.points[:, 2] += shift
+        for view in scan.views:
+            view.position[2] += shift
+        if add:
+            points = np.concatenate([stored.points, scan.points])
+            scan = Scan(thin_out(points, config.geometry["voxel_m"]), stored.views + scan.views)
+
+        low, high = np.percentile(scan.points, [1, 99], axis=0)
         description = {
             "created_utc": utc_now(),
-            "views": views,
-            "points": len(points),
+            "views": len(scan.views),
+            "points": len(scan.points),
+            "room_turn_deg": round(turn, 2),
+            "height_shift_m": round(shift, 3),
+            "height_corrected": corrected,
             "extent_m": [[round(float(v), 2) for v in low], [round(float(v), 2) for v in high]],
         }
-        save_points(SCAN_FILE, points)
+        save_scan(SCAN_FILE, scan)
         registry.start_scan(description, keep_lights=add)
         registry.save()
-        log(f"  {len(points)} points from {views} view(s)")
+        log(f"  {len(scan.points)} points from {len(scan.views)} view(s)")
         return description
+
+    def _align(self, scan, config):
+        """Measures the angle between the room and the start direction of the
+        rig, and the height error of the tracking from the known ceiling."""
+        turn = room_turn(scan.points)
+        if turn is None:
+            raise NodeError(
+                "The direction of the room is not clear in this scan. "
+                "Show the camera rig more of the walls, for example with --sweep."
+            )
+        shift, corrected = 0.0, False
+        expected = config.studio.get("ceiling_height_m")
+        measured = ceiling_height(scan.points) if expected is not None else None
+        if measured is not None:
+            shift, corrected = expected - measured, True
+            if abs(shift) > MAX_HEIGHT_SHIFT_M:
+                raise NodeError(
+                    f"The ceiling is at {measured:.2f} m in the scan, but at {expected:.2f} m in "
+                    "studio.json. Check ceiling_height_m, or restart the rig software."
+                )
+        log(f"  room turned by {turn:.1f} degrees, height corrected by {100 * shift:.0f} cm")
+        if expected is not None and not corrected:
+            log("  [WARN] The ceiling is not visible in this scan, the height is not corrected.")
+        return turn, shift, corrected
+
+    def _sweep(self, config):
+        """Collects frames until the sweep is stopped or the time is over."""
+        collector = SweepCollector(config.studio, config.geometry)
+        end = time.monotonic() + SWEEP_LIMIT_S
+        failures = 0
+        while not self._stop_sweep.is_set() and time.monotonic() < end:
+            try:
+                collector.add(request_snapshot(config.node["camera_rig"], frames=1))
+                failures = 0
+            except NodeError:
+                # A single lost frame does not matter during a sweep.
+                failures += 1
+                if failures >= 5:
+                    raise
+                time.sleep(0.2)
+            self._update(step=f"scanning, {collector.used} frames")
+        self._update(step="converting")
+        log(f"  sweep: {collector.used} frames used, {collector.skipped} too fast")
+        return collector.result()
 
     # ---- files ----------------------------------------------------------------
 

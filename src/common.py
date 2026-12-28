@@ -14,6 +14,11 @@ Every position and direction published by the node uses the stage frame:
     Z       up
     unit    metres
 
+Its direction is the one the camera rig faces when its software is started, the
+same as for the camera tracking in the renderer. Positions in studio.json are
+measured parallel to the walls instead. Every scan measures the angle between
+the two (see room_turn in geometry.py), so the rig can be restarted freely.
+
 The axes match Unreal Engine (left-handed, Z up), so a position only has to be
 multiplied by 100 to become Unreal Engine centimetres.
 
@@ -98,6 +103,9 @@ class Config:
         self.studio_dir = CONFIG_DIR / "studios" / self.studio_name
         self.studio = read_json(self.studio_dir / "studio.json")
 
+        # Angle between the room and the stage frame, set from the last scan.
+        self.room_turn_deg = 0.0
+
         if self.detection["edge_fraction"] * self.detection["prominence"] <= 1.0:
             raise NodeError(
                 "detection.json: edge_fraction must be larger than 1 / prominence, "
@@ -117,7 +125,7 @@ class Config:
         pose has been calibrated."""
         if not self.pose_calibrated:
             return np.zeros(3)
-        return np.array(self.studio["probe"]["position_m"], dtype=float)
+        return self.from_room(self.studio["probe"]["position_m"])
 
     @property
     def probe_rotation(self):
@@ -126,7 +134,15 @@ class Config:
         if not self.pose_calibrated:
             return np.eye(3)
         probe = self.studio["probe"]
-        return rotation_matrix(probe["yaw_deg"], probe["pitch_deg"], probe["roll_deg"])
+        return rotation_matrix(
+            probe["yaw_deg"] + self.room_turn_deg, probe["pitch_deg"], probe["roll_deg"]
+        )
+
+    def from_room(self, positions):
+        """Turns positions of studio.json, measured parallel to the walls, into
+        the stage frame, which follows the start direction of the camera rig."""
+        turn = rotation_matrix(self.room_turn_deg, 0.0, 0.0)
+        return np.asarray(positions, dtype=float) @ turn.T
 
 
 def rotation_matrix(yaw_deg, pitch_deg, roll_deg):

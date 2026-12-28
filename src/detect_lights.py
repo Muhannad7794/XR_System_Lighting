@@ -51,6 +51,8 @@ class Detection:
     irradiance: np.ndarray  # light arriving at the probe from this source, RGB
     share: float  # part of all light arriving at the probe
     clipped: bool  # brighter than the shortest exposure can measure
+    outline: np.ndarray  # N x 2, pixels along the edge of the face
+    corners: np.ndarray | None  # 4 x 2, or None without four clear corners
     notes: list = field(default_factory=list)
 
 
@@ -191,7 +193,35 @@ def _measure(region, rgb, clipped, solid_angle, total, lens, rotation):
         irradiance=irradiance,
         share=float(luminance(irradiance)) / total if total > 0 else 0.0,
         clipped=bool(clipped[region].any()),
+        outline=_outer_edge(outline, (float(x), float(y))),
+        corners=_four_corners(outline, (float(x), float(y))),
     )
+
+
+def _outer_edge(outline, centre):
+    """The outline runs through the centres of the edge pixels. This moves it
+    outwards by half a pixel."""
+    offsets = outline - np.array(centre)
+    length = np.maximum(np.linalg.norm(offsets, axis=1, keepdims=True), 1e-6)
+    return outline + 0.5 * offsets / length
+
+
+def _four_corners(outline, centre):
+    """Corners of a face with four straight sides, or None. The outline is
+    simplified until four corners remain, and is accepted if they enclose the
+    same area."""
+    contour = outline.astype(np.int32).reshape(-1, 1, 2)
+    length, area = cv2.arcLength(contour, True), cv2.contourArea(contour)
+    if area < 60:
+        return None
+    for tolerance in np.linspace(0.02, 0.12, 21):
+        corners = cv2.approxPolyDP(contour, tolerance * length, True)
+        if len(corners) == 4:
+            similar = 0.88 <= cv2.contourArea(corners) / area <= 1.12
+            return _outer_edge(corners.reshape(4, 2), centre) if similar else None
+        if len(corners) < 4:
+            return None
+    return None
 
 
 def weighted_median(values, weights):

@@ -2,13 +2,13 @@
   "description": "SMILE lab, AAU Copenhagen",
   "probe": {
     "position_m": [
-      -0.171,
-      -1.52,
-      1.45
+      -0.346,
+      -1.423,
+      1.442
     ],
-    "yaw_deg": 36.45,
-    "pitch_deg": 21.85,
-    "roll_deg": 0.71
+    "yaw_deg": 32.725,
+    "pitch_deg": 21.915,
+    "roll_deg": 0.607
   },
   "stage_target_m": [
     2.5,
@@ -19,7 +19,7 @@
     "translation_m": [
       0.0,
       0.0,
-      -0.15
+      0.0
     ],
     "yaw_deg": 0.0
   },
@@ -28,30 +28,30 @@
       "name": "LED wall",
       "corners_m": [
         [
-          5.148,
-          -1.516,
+          5.0,
+          -1.95,
           0.37
         ],
         [
-          4.837,
-          2.121,
+          5.0,
+          1.71,
           0.37
         ],
         [
-          4.837,
-          2.121,
+          5.0,
+          1.71,
           2.45
         ],
         [
-          5.148,
-          -1.516,
+          5.0,
+          -1.95,
           2.45
         ]
       ],
       "margin_deg": 3.0
     }
   ],
-  "ceiling_height_m": null,
-  "ceiling_min_elevation_deg": 30,
+  "ceiling_height_m": 2.7,
+  "ceiling_lights": false,
   "unseen_fill_factor": 1.0
 }

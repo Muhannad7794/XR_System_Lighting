@@ -7,7 +7,9 @@ HTTP interface of the lighting node.
     GET  /results/<n>/<file>     a file of result <n>
     GET  /results/latest/<file>  a file of the last result
     POST /capture                start a capture
-    POST /scan                   start a new scan (POST /scan?add=1 adds a view)
+    POST /scan                   start a new scan
+    POST /scan?add=1             add a view to the last scan
+    POST /scan?sweep=1           scan while the rig moves, until POST /scan/stop
 
 A request that starts a job returns at once with code 202. The progress is read
 from /status. While a job is running, further requests are refused with code 409.
@@ -56,8 +58,13 @@ def make_server(node, port):
             if url.path == "/capture":
                 job = node.start_capture()
             elif url.path == "/scan":
-                add = parse_qs(url.query).get("add", ["0"])[0] == "1"
-                job = node.start_scan(add)
+                options = parse_qs(url.query)
+                add = options.get("add", ["0"])[0] == "1"
+                sweep = options.get("sweep", ["0"])[0] == "1"
+                job = node.start_scan(add, sweep)
+            elif url.path == "/scan/stop":
+                node.stop_sweep()
+                return self._send_json(200, {"stopped": True})
             else:
                 return self._send_json(404, {"error": "unknown address"})
             if job is None:

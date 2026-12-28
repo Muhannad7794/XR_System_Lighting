@@ -59,7 +59,7 @@ def mask_areas(shape, lens, config):
 
 
 def _project_area(area, shape, lens, config):
-    corners = np.array(area["corners_m"], dtype=float)
+    corners = config.from_room(area["corners_m"])
     following = np.roll(corners, -1, axis=0)
     steps = np.linspace(0.0, 1.0, EDGE_POINTS, endpoint=False)[:, None]
     outline = np.concatenate([a + (b - a) * steps for a, b in zip(corners, following)])

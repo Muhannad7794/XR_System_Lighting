@@ -7,7 +7,7 @@ It needs only the Python standard library (3.8 or newer), so it runs outside the
 container and also on the workstation:
 
     python3 node_client.py capture [--host ADDRESS]
-    python3 node_client.py scan [--add] [--host ADDRESS]
+    python3 node_client.py scan [--add] [--sweep] [--host ADDRESS]
     python3 node_client.py status [--host ADDRESS]
 
 The exit code is 0 if the job succeeded, 1 if it failed and 2 if the node was
@@ -17,6 +17,7 @@ busy.
 import argparse
 import json
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -39,6 +40,15 @@ def request(base, path, method="GET"):
             return error.code, {"error": str(error)}
 
 
+def wait_for_enter(base):
+    """Ends a sweep when Enter is pressed."""
+    try:
+        input()
+    except EOFError:
+        return
+    request(base, "/scan/stop", "POST")
+
+
 def run_job(base, path):
     code, answer = request(base, path, "POST")
     if code == 409:
@@ -50,6 +60,10 @@ def run_job(base, path):
         return 1, None
 
     job_id = answer["job"]["id"]
+    sweeping = "sweep=1" in path
+    if sweeping:
+        print("Move the camera rig slowly past all lights and walls. Press Enter when done.")
+        threading.Thread(target=wait_for_enter, args=(base,), daemon=True).start()
     step = None
     deadline = time.monotonic() + JOB_TIMEOUT_S
     while time.monotonic() < deadline:
@@ -59,7 +73,9 @@ def run_job(base, path):
             return 1, None
         if job["state"] == "running" and job["step"] != step:
             step = job["step"]
-            print(f"  {step} ...", flush=True)
+            # The frame counter of a sweep changes constantly.
+            if not step.startswith("scanning"):
+                print(f"  {step} ...", flush=True)
         if job["state"] == "failed":
             print(f"[ERROR] {job['error']}")
             return 1, None
@@ -75,7 +91,7 @@ def format_result(document, report):
     lines = [
         "",
         f"{'id':>3}  {'type':<12}{'position x, y, z (m)':<24}{'from':<9}"
-        f"{'size (m)':<14}{'share':>7}  {'colour':>7}",
+        f"{'size (m)':<14}{'tilt':<9}{'share':>7}  {'colour':>7}",
     ]
     details = {light["id"]: light for light in report["lights"]}
     for light in document["lights"]:
@@ -89,6 +105,7 @@ def format_result(document, report):
             + (", ".join(f"{v:.2f}" for v in position) if position else "unknown").ljust(24)
             + (light["position_source"] or "-").ljust(9)
             + (f"{size[0]:.2f} x {size[1]:.2f}" if size else "unknown").ljust(14)
+            + (details[light["id"]]["tilt_source"] or "-").ljust(9)
             + f"{details[light['id']]['share_percent']:>6.1f}%  "
             + (f"{kelvin} K" if kelvin else "-").rjust(7)
         )
@@ -117,6 +134,7 @@ def main():
     parser = argparse.ArgumentParser(description="Control the lighting node.")
     parser.add_argument("command", choices=["capture", "scan", "status"])
     parser.add_argument("--add", action="store_true", help="scan: add a view to the last scan")
+    parser.add_argument("--sweep", action="store_true", help="scan: move the rig until Enter is pressed")
     parser.add_argument("--host", default="127.0.0.1", help="address of the node (default: this computer)")
     parser.add_argument("--port", type=int, default=default_port())
     args = parser.parse_args()
@@ -127,10 +145,14 @@ def main():
             print(json.dumps(request(base, "/status")[1], indent=2))
             return 0
         if args.command == "scan":
-            code, result = run_job(base, "/scan?add=1" if args.add else "/scan")
+            code, result = run_job(base, f"/scan?add={int(args.add)}&sweep={int(args.sweep)}")
             if code == 0:
                 low, high = result["extent_m"]
                 print(f"Scan stored: {result['points']} points from {result['views']} view(s).")
+                height = f"height corrected by {100 * result['height_shift_m']:.0f} cm"
+                if not result["height_corrected"]:
+                    height = "height not corrected, because the ceiling was not visible"
+                print(f"Alignment: room turned by {result['room_turn_deg']:.1f} degrees, {height}.")
                 print("Extent of the points in the stage frame:")
                 for axis, a, b in zip(("forward", "right", "up"), low, high):
                     print(f"  {axis:<8}{a:6.2f} m to {b:6.2f} m")

@@ -46,6 +46,7 @@ from common import (
     luminance,
     normalise,
     read_json,
+    rotation_angles,
     rounded,
     significant,
     utc_now,
@@ -53,21 +54,26 @@ from common import (
 )
 from decode_raw import decode_raw
 from detect_lights import detect_lights
-from geometry import load_points, locate
+from geometry import load_scan, locate
 from lens_model import FisheyeLens
 from merge_hdr import HdrMerger
 from state import LightRegistry
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 CAPTURES_DIR = DATA_DIR / "captures"
 RESULTS_DIR = DATA_DIR / "results"
 STATE_DIR = DATA_DIR / "state"
 REGISTRY_FILE = STATE_DIR / "lights.json"
-SCAN_FILE = STATE_DIR / "scan_points.npz"
+SCAN_FILE = STATE_DIR / "scan.npz"
 
 # Neighbouring exposures should agree within this limit (see merge_hdr.py).
 MAX_EXPOSURE_MISMATCH = 0.05
+
+# Smallest cosine between the aim of a light and the direction to the capture
+# camera used for the brightness correction. Faces seen at a flatter angle are
+# measured too inaccurately for a full correction.
+MIN_FACING = 0.2
 
 
 @dataclass
@@ -101,12 +107,14 @@ class BracketDecoder:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
 
-def process(rgb, clipped, merge_report, config, registry, points):
+def process(rgb, clipped, merge_report, config, registry, scan):
     """Computes the result of one merged HDR image. The registry is updated,
     but not saved. Nothing is read from or written to disk except the optional
     mask of the studio."""
     timer = Timer()
     warnings = merge_warnings(merge_report)
+    if registry.scan is not None:
+        config.room_turn_deg = registry.scan["room_turn_deg"]
     lens = FisheyeLens(config.lens)
     rotation = config.probe_rotation
     in_view, solid_angle = lens.pixel_maps(rgb.shape[:2])
@@ -119,7 +127,7 @@ def process(rgb, clipped, merge_report, config, registry, points):
     found = detect_lights(rgb, clipped, usable, solid_angle, lens, rotation, config.detection)
     timer.mark("detection")
 
-    entries, new_ids = update_registry(found.lights, registry, config, points)
+    entries, new_ids = update_registry(found.lights, registry, config, lens, scan)
     if not config.pose_calibrated:
         warnings.append(
             "The probe pose is not calibrated: directions refer to the camera, not to the stage."
@@ -139,8 +147,8 @@ def process(rgb, clipped, merge_report, config, registry, points):
     ]
     if missing:
         warnings.append(
-            f"No position found for light {', '.join(missing)}. "
-            "Point the camera rig at it and run setup_scan.sh --add."
+            f"Light {', '.join(missing)} is not visible in the scan, its position is unknown. "
+            "Point the camera rig at it and run setup_scan.sh --add, then trigger.sh."
         )
     beside_mask = cv2.dilate(masked.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
     for entry, light in zip(entries, found.lights):
@@ -183,6 +191,7 @@ def process(rgb, clipped, merge_report, config, registry, points):
                 "type": entry["type"],
                 "reason": entry["type_reason"],
                 "position_source": entry["position_source"],
+                "tilt_source": entry["normal_source"],
                 "scan_points": entry.get("scan_points"),
                 "pixel": rounded(light.pixel, 1),
                 "share_percent": round(100.0 * light.share, 2),
@@ -209,7 +218,7 @@ def process(rgb, clipped, merge_report, config, registry, points):
     return Result(document, report, images)
 
 
-def update_registry(lights, registry, config, points):
+def update_registry(lights, registry, config, lens, scan):
     """Connects the detections with the stored lights and fills in missing
     positions. Returns one entry per detection and the numbers of new lights."""
     matches = registry.match(
@@ -222,9 +231,15 @@ def update_registry(lights, registry, config, points):
             new_ids.append(entry["id"])
         may_locate = config.pose_calibrated and registry.scan_open
         if entry["position_m"] is None and may_locate:
-            radius = max(light.size_deg) / 2.0
             location = locate(
-                light.direction, radius, config.probe_position, points, config.studio, config.geometry
+                light,
+                lens,
+                config.probe_rotation,
+                config.probe_position,
+                scan,
+                config.studio,
+                config.from_room(config.studio["stage_target_m"]),
+                config.geometry,
             )
             if location is not None:
                 entry["direction"] = [float(v) for v in light.direction]
@@ -232,7 +247,13 @@ def update_registry(lights, registry, config, points):
                 entry["distance_m"] = rounded(location.distance)
                 entry["position_source"] = location.source
                 entry["scan_points"] = location.points
-                entry["size_m"] = rounded(np.array(light.tangent_size) * location.distance)
+                entry["normal"] = rounded(location.normal, 5)
+                entry["normal_source"] = location.normal_source
+                entry["width_axis"] = rounded(location.axis, 5)
+                size = location.size
+                if size is None:  # tilt unknown: the size as seen from the probe
+                    size = np.array(light.tangent_size) * location.distance
+                entry["size_m"] = rounded(size)
                 entry["type"] = None
         # With a position, the type stays fixed, so that dimming a light never
         # changes its kind. Without one, it follows the current measurement.
@@ -253,7 +274,7 @@ def update_registry(lights, registry, config, points):
 
 def build_document(entries, found, registry, config, scale):
     """The content of lights.json (see README, "Interfaces")."""
-    target = np.array(config.studio["stage_target_m"], dtype=float)
+    target = config.from_room(config.studio["stage_target_m"])
     seen = {entry["id"] for entry in entries}
     lights = [
         describe_light(entry, light, target, config, scale)
@@ -268,6 +289,7 @@ def build_document(entries, found, registry, config, scale):
             "on": False,
             "type": entry["type"],
             "position_m": entry["position_m"],
+            "rotation_deg": light_rotation(entry),
             "size_m": entry["size_m"],
         }
         for entry in registry.lights
@@ -296,13 +318,20 @@ def describe_light(entry, light, target, config, scale):
     position = entry["position_m"]
 
     # Without a position, the light is assumed to travel from its direction
-    # through the probe. With one, it is assumed to be aimed at the stage.
-    intensity, aim, at_target = None, -light.direction, None
+    # through the probe. With one, the measured tilt of the face is its aim, or
+    # the stage target if the tilt is unknown.
+    intensity, aim, aim_source, at_target = None, -light.direction, "probe", None
     if position is not None:
         to_target = target - np.array(position)
+        aim, aim_source = normalise(to_target), "default"
         intensity = illuminance * entry["distance_m"] ** 2
-        aim = normalise(to_target)
-        at_target = intensity / float(to_target @ to_target)
+        if entry["normal"] is not None:
+            aim, aim_source = np.array(entry["normal"]), entry["normal_source"]
+            # A flat face seen at an angle sends less light in that direction
+            # (Lambert's cosine law). This gives its strength straight ahead.
+            intensity /= max(-float(aim @ light.direction), MIN_FACING)
+        facing = max(float(aim @ normalise(to_target)), 0.0)
+        at_target = intensity * facing / float(to_target @ to_target)
 
     spot = entry["type"] == "spot"
     return {
@@ -313,12 +342,12 @@ def describe_light(entry, light, target, config, scale):
         "position_source": entry["position_source"],
         "direction_from_probe": rounded(light.direction, 5),
         "aim_direction": rounded(aim, 5),
-        "aim_source": "default" if position is not None else "probe",
+        "aim_source": aim_source,
+        "rotation_deg": light_rotation(entry),
         "beam_angle_deg": config.classification["default_beam_angle_deg"] if spot else None,
         "beam_source": "default" if spot else None,
         "size_m": entry["size_m"],
         "size_deg": rounded(light.size_deg, 2),
-        "roll_deg": rounded(light.roll_deg, 1),
         "shape": light.shape,
         "colour_rgb": rounded(irradiance / strongest if strongest > 0 else irradiance, 4),
         "colour_temperature_k": colour_temperature(irradiance),
@@ -328,6 +357,18 @@ def describe_light(entry, light, target, config, scale):
         "illuminance_at_target": significant(at_target),
         "clipped": light.clipped,
     }
+
+
+def light_rotation(entry):
+    """Yaw, pitch and roll of an area light in the convention of Unreal Engine:
+    the light shines along its X axis, its width lies along its Y axis."""
+    if entry["normal"] is None or entry["width_axis"] is None:
+        return None
+    forward = np.array(entry["normal"])
+    width = np.array(entry["width_axis"])
+    up = np.cross(forward, width)
+    yaw, pitch, roll = rotation_angles(np.stack([forward, width, up], axis=1))
+    return {"yaw": round(yaw, 2), "pitch": round(pitch, 2), "roll": round(roll, 2)}
 
 
 def merge_warnings(merge_report):
@@ -361,13 +402,15 @@ def draw_preview(rgb, masked, found, entries):
         text = f"{entry['id']} {entry['type']}"
         if entry["distance_m"] is not None:
             text += f" {entry['distance_m']:.2f} m"
-        x, y = int(light.pixel[0] + 12 * size), int(light.pixel[1] - 12 * size)
+        x, y = int(light.pixel[0] + 90 * size), int(light.pixel[1] - 70 * size)
+        anchor = (int(light.pixel[0]), int(light.pixel[1]))
+        cv2.line(image, anchor, (x - int(4 * size), y), colour, line, cv2.LINE_AA)
         font = cv2.FONT_HERSHEY_SIMPLEX
         cv2.putText(image, text, (x, y), font, 0.8 * size, (0, 0, 0), 3 * line, cv2.LINE_AA)
         cv2.putText(image, text, (x, y), font, 0.8 * size, colour, line, cv2.LINE_AA)
     for item in found.rejected:
         centre = (int(item["pixel"][0]), int(item["pixel"][1]))
-        cv2.circle(image, centre, int(10 * size), (0, 0, 255), line)
+        cv2.drawMarker(image, centre, (0, 0, 255), cv2.MARKER_TILTED_CROSS, int(8 * size), line)
     return image
 
 
@@ -421,7 +464,7 @@ def reprocess(capture_name, studio):
     registry.lights = []
     registry.next_id = 1
     registry.scan_open = registry.scan is not None
-    result = process(rgb, clipped, merge_report, config, registry, load_points(SCAN_FILE))
+    result = process(rgb, clipped, merge_report, config, registry, load_scan(SCAN_FILE))
     result.document["capture_id"] = capture_name
     target = DATA_DIR / "reprocessed" / capture_name
     write_result(result, target)

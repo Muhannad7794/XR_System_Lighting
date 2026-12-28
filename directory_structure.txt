@@ -20,7 +20,7 @@
 │   ├── merge_hdr.py                             # Step 3: bracket to one HDR image, exposure check
 │   ├── lens_model.py                            # Pixel <-> direction, solid angle per pixel
 │   ├── detect_lights.py                         # Step 4: finds and measures the lamps
-│   ├── geometry.py                              # Step 5: depth snapshot to points, lamp positions
+│   ├── geometry.py                              # Step 5: room alignment, lamp position, tilt, size
 │   ├── state.py                                 # Lamp numbers and positions between captures
 │   ├── classify.py                              # Step 6: area, spot, directional or sky
 │   ├── build_maps.py                            # Step 7: masks, removal of lamps, panoramas
@@ -46,7 +46,7 @@
 │   │       └── report.json                      # Exposure check, rejected spots, warnings, times
 │   ├── state/
 │   │   ├── lights.json                          # Known lamps and the state of the scan
-│   │   └── scan_points.npz                      # 3D points of the last scan, stage frame
+│   │   └── scan.npz                             # 3D points and views of the last scan
 │   ├── reprocessed/<date_time>/                 # Output of reprocess.sh, never published
 │   └── flicker_tests/<date_time>/               # summary.json, frames.csv
 │

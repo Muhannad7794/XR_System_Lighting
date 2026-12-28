@@ -3,7 +3,7 @@ state.py
 
 Remembers the lights between captures.
 
-A light keeps its number, position, size and type as long as it is found in the
+A light keeps its number, position, tilt, size and type as long as it is found in the
 same direction. A capture without a new scan can therefore update brightness and
 colour while the position stays valid.
 
@@ -21,7 +21,17 @@ import numpy as np
 from common import angle_deg, read_json, write_json
 
 # Fields that are measured once per scan and then reused.
-FIXED_FIELDS = ("position_m", "distance_m", "position_source", "size_m", "type", "type_reason")
+FIXED_FIELDS = (
+    "position_m",
+    "distance_m",
+    "position_source",
+    "normal",
+    "normal_source",
+    "width_axis",
+    "size_m",
+    "type",
+    "type_reason",
+)
 
 
 class LightRegistry:
@@ -34,6 +44,11 @@ class LightRegistry:
             self.next_id = stored["next_id"]
             self.scan_open = stored["scan_open"]
             self.scan = stored["scan"]
+            if self.scan is not None and "room_turn_deg" not in self.scan:
+                # Written by an earlier version: a new scan is needed.
+                next_id = self.next_id
+                self._clear()
+                self.next_id = next_id
 
     def _clear(self):
         self.lights = []  # dictionaries: id, direction and FIXED_FIELDS

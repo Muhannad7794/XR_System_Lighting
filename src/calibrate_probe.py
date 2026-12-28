@@ -12,7 +12,8 @@ references are the minimum. A third one makes the remaining error meaningful.
     python3 src/calibrate_probe.py --position X Y Z \\
         --reference ID X Y Z --reference ID X Y Z [--reference ID X Y Z] [--dry-run]
 
-All positions are in metres in the stage frame (X forward, Y right, Z up).
+All positions are in metres, measured parallel to the walls from the point on the
+floor below the camera rig (X towards the LED wall, Y right, Z up).
 Measure to the middle of the glowing face. The numbers (ID) are written next to
 the lights in preview.jpg.
 
